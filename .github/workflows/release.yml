@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev \
+            libgl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libdecor-0-dev \
+            libibus-1.0-dev libfribidi-dev libthai-dev
+      - name: Build
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMCCLEANER_VERSION="$VERSION"
+          cmake --build build
+      - name: Package AppImage
+        run: |
+          mkdir -p AppDir/usr/bin
+          cp build/mccleaner AppDir/usr/bin/mccleaner
+          cp assets/broccoli-mark.png AppDir/mccleaner.png
+          cat <<'EOF' > AppDir/mccleaner.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=Chunk Cleaner for Minecraft
+          Exec=mccleaner
+          Icon=mccleaner
+          Categories=Utility;Game;
+          EOF
+          cat <<'EOF' > AppDir/AppRun
+          #!/bin/sh
+          exec "$(dirname "$0")/usr/bin/mccleaner" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+          curl -sSfL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool AppDir mccleaner-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: mccleaner-x86_64.AppImage
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DMCCLEANER_VERSION="$VERSION"
+          cmake --build build --config Release
+          cp build/Release/mccleaner.exe mccleaner-windows-amd64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: mccleaner-windows-amd64.exe
+
+  macos:
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal2
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DMCCLEANER_VERSION="$VERSION"
+          cmake --build build
+          mkdir -p mccleaner.app/Contents/MacOS
+          cp build/mccleaner mccleaner.app/Contents/MacOS/mccleaner
+          codesign --force --deep --sign - mccleaner.app
+          ditto -c -k --keepParent mccleaner.app mccleaner-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: mccleaner-macos.zip
+
+  publish:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum * > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
