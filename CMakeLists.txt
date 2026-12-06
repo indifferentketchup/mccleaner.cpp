@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(MCCLEANER_VERSION "dev" CACHE STRING "Release version, without the v")
+set(MCCLEANER_VERSION "dev" CACHE STRING "Release version, without the v; dev builds never update themselves")
 
 option(MCCLEANER_BUILD_TESTS "Build core unit tests" OFF)
 set(MCCLEANER_CORE_BUILD_TESTS ${MCCLEANER_BUILD_TESTS} CACHE BOOL "" FORCE)
@@ -29,6 +29,10 @@ FetchContent_Declare(imgui
 FetchContent_Declare(json
     URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
     URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa)
+FetchContent_Declare(httplib
+    URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.63.0.tar.gz
+    URL_HASH SHA256=44ab42e16926e95f7641d286bc90d739ab1c16886114d7cc5bc7a9f905c5edf8
+    SOURCE_SUBDIR header-only)
 
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
@@ -73,6 +77,7 @@ target_link_libraries(imgui PUBLIC SDL3::SDL3-static)
 
 set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(json)
+FetchContent_MakeAvailable(httplib)
 
 add_executable(embed tools/embed.cpp)
 set(ASSET_FILES
@@ -90,9 +95,10 @@ add_executable(mccleaner WIN32
     src/world.cpp
     src/sftp.cpp
     src/store.cpp
+    src/update.cpp
     ${CMAKE_BINARY_DIR}/assets.cpp)
-target_include_directories(mccleaner PRIVATE src)
-target_compile_definitions(mccleaner PRIVATE MCCLEANER_VERSION="${MCCLEANER_VERSION}")
+target_include_directories(mccleaner PRIVATE src ${httplib_SOURCE_DIR})
+target_compile_definitions(mccleaner PRIVATE MCCLEANER_VERSION="${MCCLEANER_VERSION}" CPPHTTPLIB_MBEDTLS_SUPPORT)
 if(NOT MSVC)
     target_compile_options(mccleaner PRIVATE -Wall -Wextra)
 endif()

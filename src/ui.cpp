@@ -1,11 +1,14 @@
 #include "ui.hpp"
 
+#include "update.hpp"
+
 #include <imgui.h>
 #include <imgui_stdlib.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 
@@ -58,8 +61,13 @@ Ui::Ui(SDL_Window* window, SDL_Renderer* renderer, std::string configDir)
       renderer_(renderer),
       configDir_(std::move(configDir)),
       map_(renderer),
-      folderMailbox_(std::make_shared<FolderPickMailbox>()) {
+      folderMailbox_(std::make_shared<FolderPickMailbox>()),
+      update_(std::make_shared<UpdateMailbox>()) {
     loadSettings();
+    update::cleanUp();
+    if (update::isRelease()) {
+        checkForUpdate();
+    }
 }
 
 Ui::~Ui() {
@@ -173,6 +181,37 @@ void Ui::persistKeepBoxesForActiveDim() {
         savedKeepBoxes_[k] = options_.keepBoxes;
     }
     saveSettings();
+}
+
+void Ui::checkForUpdate() {
+    std::thread([box = update_] {
+        try {
+            std::string latest = update::latestTag();
+            if (update::isNewer(latest)) {
+                box->tag = latest;
+                box->state.store(UpdateState::Available);
+            }
+        } catch (const std::exception&) {
+        }
+    }).detach();
+}
+
+void Ui::startUpdate() {
+    update_->done.store(0);
+    update_->total.store(0);
+    update_->state.store(UpdateState::Downloading);
+    std::thread([box = update_] {
+        try {
+            update::install(box->tag, [&box](std::uint64_t done, std::uint64_t total) {
+                box->done.store(done);
+                box->total.store(total);
+            });
+            box->state.store(UpdateState::Ready);
+        } catch (const std::exception& e) {
+            box->error = e.what();
+            box->state.store(UpdateState::Failed);
+        }
+    }).detach();
 }
 
 void Ui::startOpenLocal(const std::string& path) {
@@ -731,6 +770,7 @@ void Ui::draw() {
         }
     }
     ImGui::Separator();
+    drawUpdate();
 
     if (!world_) {
         drawOpenDialog();
@@ -765,6 +805,69 @@ void Ui::draw() {
     ImGui::Separator();
     ImGui::TextDisabled("NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.");
     ImGui::End();
+}
+
+void Ui::drawUpdate() {
+    UpdateState state = update_->state.load();
+    if (state == UpdateState::None) return;
+    std::string version = update_->tag;
+    if (!version.empty() && version[0] == 'v') {
+        version.erase(0, 1);
+    }
+    const ImVec4 green(0.369f, 1.0f, 0.051f, 1.0f);
+    const ImVec4 red(1.0f, 0.22f, 0.22f, 1.0f);
+    if (state == UpdateState::Available) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(green, "Version %s is out. You have %s.", version.c_str(), update::currentVersion());
+        ImGui::SameLine();
+        if (ImGui::Button("Update")) {
+            startUpdate();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("What's new")) {
+            SDL_OpenURL(update::releasePage(update_->tag).c_str());
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Later")) {
+            update_->state.store(UpdateState::None);
+        }
+    } else if (state == UpdateState::Downloading) {
+        std::uint64_t done = update_->done.load();
+        std::uint64_t total = update_->total.load();
+        if (total > 0) {
+            ImGui::Text("Downloading version %s, %.1f of %.1f MB", version.c_str(),
+                        static_cast<double>(done) / (1024.0 * 1024.0), static_cast<double>(total) / (1024.0 * 1024.0));
+            ImGui::ProgressBar(static_cast<float>(static_cast<double>(done) / static_cast<double>(total)));
+        } else {
+            ImGui::Text("Downloading version %s...", version.c_str());
+        }
+    } else if (state == UpdateState::Ready) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(green, "Version %s is installed and starts the next time you open the app.", version.c_str());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(busy_.load());
+        if (ImGui::Button("Restart now")) {
+            saveSettings();
+            if (update::relaunch()) {
+                quitRequested_ = true;
+            } else {
+                update_->error = "The new version could not be started. Close the app and open it again.";
+            }
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("What's new")) {
+            SDL_OpenURL(update::releasePage(update_->tag).c_str());
+        }
+        if (!update_->error.empty()) ImGui::TextColored(red, "Error: %s", update_->error.c_str());
+    } else {
+        ImGui::TextColored(red, "Version %s is out, but this copy could not update itself: %s", version.c_str(),
+                           update_->error.c_str());
+        if (ImGui::Button("Open the download page")) {
+            SDL_OpenURL(update::releasePage(update_->tag).c_str());
+        }
+    }
+    ImGui::Separator();
 }
 
 void Ui::drawOpenDialog() {

@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -26,11 +27,21 @@ public:
     ~Ui();
 
     void draw();
-    bool animating() const { return busy_.load(); }
+    bool animating() const { return busy_.load() || update_->state.load() == UpdateState::Downloading; }
     bool quitRequested() const { return quitRequested_; }
     bool shutDown();
 
 private:
+    enum class UpdateState { None, Available, Downloading, Ready, Failed };
+
+    struct UpdateMailbox {
+        std::atomic<UpdateState> state{UpdateState::None};
+        std::atomic<std::uint64_t> done{0};
+        std::atomic<std::uint64_t> total{0};
+        std::string tag;
+        std::string error;
+    };
+
     struct FolderPickMailbox {
         std::mutex mu;
         std::string folder;
@@ -92,6 +103,9 @@ private:
     void startRestoreConfirmed();
     void cancelWorker();
     void drainPending();
+    void checkForUpdate();
+    void startUpdate();
+    void drawUpdate();
     void recomputePlan();
     void drawOpenDialog();
     void drawWorkspace();
@@ -102,6 +116,7 @@ private:
     std::string configDir_;
     MapView map_;
     std::shared_ptr<FolderPickMailbox> folderMailbox_;
+    std::shared_ptr<UpdateMailbox> update_;
 
     // Open connection form state (UI thread only)
     int openTab_ = 0; // 0 = Local, 1 = SFTP

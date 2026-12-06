@@ -16,6 +16,10 @@ Stop the game or server before cleaning, and keep a backup.
 
 Builds are attached to GitHub releases: `mccleaner-windows-amd64.exe`, `mccleaner-x86_64.AppImage` for Linux (make it executable, then run it), and `mccleaner-macos.zip` (Intel and Apple silicon, unsigned: right-click the app and choose Open the first time). `SHA256SUMS.txt` lists each file's checksum. Pushing a `v*` tag builds them via `.github/workflows/release.yml`.
 
+## Updates
+
+On start, mccleaner asks GitHub for the latest release of `indifferentketchup/mccleaner.cpp`. If it is newer, a bar offers Update, What's new and Later; nothing is downloaded until Update is pressed. Update downloads this platform's file from the release, checks it against the release's `SHA256SUMS.txt` and puts it in place of the running copy (the AppImage file, the `.exe`, or `mccleaner.app`), then offers to restart. A copy that can't replace itself, for example one in a folder it can't write to or a Mac app run straight from Downloads, links to the release page instead. Builds without a release version (`dev`, the default for local builds) never check. CI stamps the version from the tag with `-DMCCLEANER_VERSION`.
+
 ## Build
 
 ```bash
