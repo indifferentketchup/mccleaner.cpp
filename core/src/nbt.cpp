@@ -31,6 +31,7 @@ enum TagType : std::uint8_t {
 };
 
 constexpr int kMaxDepth = 128;
+constexpr std::size_t kMaxCollectedEntries = 4096;
 
 class NbtCursor {
 public:
@@ -126,7 +127,8 @@ public:
         }
         switch (type) {
         case kTagEnd:
-            return true;
+            ok_ = false;
+            return false;
         case kTagByte:
             return skip(1);
         case kTagShort:
@@ -415,7 +417,7 @@ void parseSectionCompound(NbtCursor& c, std::int32_t dataVersion, std::vector<Se
             sv.y = c.readI8();
             hasY = true;
         } else if (key == "Y" && t == kTagInt) {
-            sv.y = c.readI32();
+            sv.y = std::clamp<std::int32_t>(c.readI32(), -2048, 2048);
             hasY = true;
         } else if (key == "block_states" && t == kTagCompound) {
             while (c.ok()) {
@@ -755,7 +757,7 @@ void parseChunkFields(NbtCursor& c,
         } else if (key == "zPos" && t == kTagInt) {
             meta.chunkZ = c.readI32();
         } else if (key == "yPos" && t == kTagInt) {
-            chunkMinY = c.readI32() * 16;
+            chunkMinY = std::clamp<std::int32_t>(c.readI32(), -2048, 2048) * 16;
             hasYPos = true;
         } else if (key == "InhabitedTime" && t == kTagLong) {
             meta.inhabitedTime = c.readI64();
@@ -979,7 +981,7 @@ bool parseLevelDatNbt(std::span<const std::uint8_t> nbt, WorldMeta& out) {
                             out.spawnY = c.readI32();
                             out.spawnZ = c.readI32();
                             out.hasSpawn = true;
-                            for (std::int32_t i = 3; i < n; ++i) c.readI32();
+                            for (std::int32_t i = 3; i < n && c.ok(); ++i) c.readI32();
                         } else if (n > 0) {
                             c.skip(static_cast<std::size_t>(n) * 4u);
                         }
@@ -1006,8 +1008,12 @@ bool parseLevelDatNbt(std::span<const std::uint8_t> nbt, WorldMeta& out) {
                 std::uint8_t bt = c.readU8();
                 std::int32_t bc = c.readI32();
                 for (std::int32_t i = 0; i < bc && c.ok(); ++i) {
-                    if (bt == kTagString) out.serverBrands.emplace_back(c.readString());
-                    else c.skipPayload(bt);
+                    if (bt == kTagString) {
+                        std::string_view brand = c.readString();
+                        if (out.serverBrands.size() < kMaxCollectedEntries) out.serverBrands.emplace_back(brand);
+                    } else {
+                        c.skipPayload(bt);
+                    }
                 }
             } else if (key == "modpackInfo" && t == kTagCompound) {
                 while (c.ok()) {
@@ -1027,7 +1033,8 @@ bool parseLevelDatNbt(std::span<const std::uint8_t> nbt, WorldMeta& out) {
                         while (c.ok()) {
                             std::uint8_t dt = c.readU8();
                             if (!c.ok() || dt == kTagEnd) break;
-                            out.dimensions.emplace_back(c.readString());
+                            std::string_view dimId = c.readString();
+                            if (out.dimensions.size() < kMaxCollectedEntries) out.dimensions.emplace_back(dimId);
                             c.skipPayload(dt);
                         }
                     } else {
@@ -1126,7 +1133,7 @@ bool parseTicketsDatNbt(std::span<const std::uint8_t> nbt, std::vector<TicketChu
                                     std::int32_t cx = c.readI32();
                                     std::int32_t cz = c.readI32();
                                     out.push_back({cx, cz});
-                                    for (std::int32_t j = 2; j < n; ++j) c.readI32();
+                                    for (std::int32_t j = 2; j < n && c.ok(); ++j) c.readI32();
                                 } else if (n > 0) {
                                     c.skip(static_cast<std::size_t>(n) * 4u);
                                 }
