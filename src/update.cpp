@@ -1,6 +1,7 @@
 #include "update.hpp"
 
 #include <httplib.h>
+#include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 
 #include <array>
@@ -45,6 +46,12 @@ const char* const kAsset = "mccleaner-macos.zip";
 #else
 const char* const kAsset = "mccleaner-x86_64.AppImage";
 #endif
+
+const char* const kSigningKey =
+    "-----BEGIN PUBLIC KEY-----\n"
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEu50MRPhjF3Je6Q/+AJjAeI14uEQ+\n"
+    "4h7LV/bXDJ9csOJHQcWyBjS/ATJ8K/vd87Q15WYQCxmfAaWCSmRNDwuiBA==\n"
+    "-----END PUBLIC KEY-----\n";
 
 std::optional<std::array<int, 3>> parseVersion(std::string_view text) {
     if (!text.empty() && text[0] == 'v') {
@@ -113,6 +120,23 @@ std::string sha256Hex(const std::string& data) {
         hex += digits[byte & 15];
     }
     return hex;
+}
+
+void verifySignature(const std::string& sums, const std::string& signature) {
+    std::array<unsigned char, 32> digest{};
+    mbedtls_sha256(reinterpret_cast<const unsigned char*>(sums.data()), sums.size(), digest.data(), 0);
+    mbedtls_pk_context key;
+    mbedtls_pk_init(&key);
+    int rc = mbedtls_pk_parse_public_key(&key, reinterpret_cast<const unsigned char*>(kSigningKey),
+                                         std::strlen(kSigningKey) + 1);
+    if (rc == 0) {
+        rc = mbedtls_pk_verify(&key, MBEDTLS_MD_SHA256, digest.data(), digest.size(),
+                               reinterpret_cast<const unsigned char*>(signature.data()), signature.size());
+    }
+    mbedtls_pk_free(&key);
+    if (rc != 0) {
+        throw std::runtime_error("the release is not signed with the indifferent broccoli key");
+    }
 }
 
 std::string expectedHash(const std::string& sums) {
@@ -344,7 +368,9 @@ std::string releasePage(const std::string& tag) { return std::string(kHost) + kR
 
 void install(const std::string& tag, const Progress& progress) {
     std::string base = kRepo + "/releases/download/" + tag + "/";
-    std::string hash = expectedHash(download(base + "SHA256SUMS.txt", nullptr));
+    std::string sums = download(base + "SHA256SUMS.txt", nullptr);
+    verifySignature(sums, download(base + "SHA256SUMS.txt.sig", nullptr));
+    std::string hash = expectedHash(sums);
     std::string bytes = download(base + kAsset, progress);
     if (sha256Hex(bytes) != hash) {
         throw std::runtime_error("the downloaded file does not match the release checksum");
