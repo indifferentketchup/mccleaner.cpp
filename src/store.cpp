@@ -15,6 +15,14 @@ constexpr std::uint32_t kChunk = 32768;
 constexpr std::size_t kInFlight = 32; // bounded per-file pipeline (32 * 32 KiB = 1 MiB)
 constexpr std::uint32_t kReadFlag = 0x01;
 constexpr std::uint32_t kWriteFlags = 0x02 | 0x08 | 0x10;
+constexpr int kMaxTreeDepth = 64;
+
+bool isSafeEntryName(const std::string& name) {
+    if (name.empty() || name == "." || name == "..") return false;
+    if (name.find('/') != std::string::npos) return false;
+    if (name.find('\\') != std::string::npos) return false;
+    return name.find('\0') == std::string::npos;
+}
 
 [[noreturn]] void throwStatus(const sftp::Reply& reply, const std::string& path) {
     if (reply.type != sftp::kStatus) {
@@ -169,7 +177,7 @@ std::vector<Entry> RemoteStore::readDir(const std::string& dir) {
                 std::string name = reader.str();
                 std::string longName = reader.str();
                 Entry entry = readAttrs(reader, name, longName);
-                if (name != "." && name != "..") {
+                if (isSafeEntryName(name)) {
                     entries.push_back(std::move(entry));
                 }
             }
@@ -388,28 +396,34 @@ void RemoteStore::mkdirAll(const std::string& dir) {
 }
 
 void RemoteStore::removeDirRecursive(const std::string& dir) {
-    std::vector<Entry> entries;
-    try {
-        entries = readDir(dir);
-    } catch (const FsError& e) {
-        if (e.notFound) return;
-        throw;
-    }
-    for (const auto& e : entries) {
-        std::string child = joinPath(dir, e.name);
-        if (e.dir) {
-            removeDirRecursive(child);
-        } else {
-            remove(child);
+    std::function<void(const std::string&, int)> removeTree = [&](const std::string& path, int depth) {
+        if (depth > kMaxTreeDepth) {
+            throw std::runtime_error(path + ": directory tree too deep");
         }
-    }
-    sftp::Writer fields;
-    fields.str(dir);
-    sftp::Reply reply = link_->call(sftp::kRmdir, fields.bytes());
-    std::uint32_t code = statusCode(reply);
-    if (code != sftp::kOk && code != sftp::kNoSuchFile) {
-        throwStatus(reply, dir);
-    }
+        std::vector<Entry> entries;
+        try {
+            entries = readDir(path);
+        } catch (const FsError& e) {
+            if (e.notFound) return;
+            throw;
+        }
+        for (const auto& e : entries) {
+            std::string child = joinPath(path, e.name);
+            if (e.dir) {
+                removeTree(child, depth + 1);
+            } else {
+                remove(child);
+            }
+        }
+        sftp::Writer fields;
+        fields.str(path);
+        sftp::Reply reply = link_->call(sftp::kRmdir, fields.bytes());
+        std::uint32_t code = statusCode(reply);
+        if (code != sftp::kOk && code != sftp::kNoSuchFile) {
+            throwStatus(reply, path);
+        }
+    };
+    removeTree(dir, 0);
 }
 
 std::vector<Entry> LocalStore::readDir(const std::string& dir) {

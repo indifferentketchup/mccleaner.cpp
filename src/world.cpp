@@ -17,6 +17,7 @@ namespace {
 constexpr const char* kTrashDir = "_chunkcleaner_trash";
 constexpr std::int64_t kLiveServerWindowSec = 10 * 60;
 constexpr std::size_t kLargeWorldTileThreshold = 512;
+constexpr int kMaxTreeDepth = 64;
 
 int floorDiv(int a, int b) {
     int q = a / b;
@@ -160,11 +161,14 @@ bool inspectDimDir(Store& store,
     return true;
 }
 
-void inspectDirTreeStats(Store& store, const std::string& dir, TrashBatchInfo& info) {
+void inspectDirTreeStats(Store& store, const std::string& dir, TrashBatchInfo& info, int depth = 0) {
+    if (depth > kMaxTreeDepth) {
+        throw std::runtime_error(dir + ": directory tree too deep");
+    }
     for (const auto& e : store.readDir(dir)) {
         std::string path = joinPath(dir, e.name);
         if (e.dir) {
-            inspectDirTreeStats(store, path, info);
+            inspectDirTreeStats(store, path, info, depth + 1);
         } else {
             info.fileCount++;
             if (e.mtime > info.newestMtime) {
@@ -188,13 +192,16 @@ void writeFileAndReplaceSafe(Store& store,
     }
 }
 
-void restoreDirTree(Store& store, const std::string& srcDir, const std::string& dstDir, int& restoredCount) {
+void restoreDirTree(Store& store, const std::string& srcDir, const std::string& dstDir, int& restoredCount, int depth = 0) {
+    if (depth > kMaxTreeDepth) {
+        throw std::runtime_error(srcDir + ": directory tree too deep");
+    }
     store.mkdirAll(dstDir);
     for (const auto& e : store.readDir(srcDir)) {
         std::string sp = joinPath(srcDir, e.name);
         std::string dp = joinPath(dstDir, e.name);
         if (e.dir) {
-            restoreDirTree(store, sp, dp, restoredCount);
+            restoreDirTree(store, sp, dp, restoredCount, depth + 1);
         } else {
             auto bytes = store.readFile(sp);
             // Source copy in _chunkcleaner_trash/<batch> stays intact until restoreDirTree finishes.
