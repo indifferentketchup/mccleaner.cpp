@@ -82,6 +82,7 @@ jobs:
           cmake --build build
           mkdir -p mccleaner.app/Contents/MacOS
           cp build/mccleaner mccleaner.app/Contents/MacOS/mccleaner
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleName</key><string>mccleaner</string><key>CFBundleExecutable</key><string>mccleaner</string><key>CFBundleIdentifier</key><string>com.indifferentketchup.mccleaner</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>%s</string><key>NSHighResolutionCapable</key><true/></dict></plist>\n' "$VERSION" > mccleaner.app/Contents/Info.plist
           codesign --force --deep --sign - mccleaner.app
           ditto -c -k --keepParent mccleaner.app mccleaner-macos.zip
       - uses: actions/upload-artifact@v4
