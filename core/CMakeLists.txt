@@ -11,10 +11,10 @@ set(LIBDEFLATE_SOURCES
     third_party/libdeflate/lib/crc32.c
     third_party/libdeflate/lib/utils.c)
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86)$" AND NOT EMSCRIPTEN)
-    list(APPEND LIBDEFLATE_SOURCES third_party/libdeflate/lib/x86/cpu_features.c)
-elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|aarch64|ARM64)" AND NOT EMSCRIPTEN)
-    list(APPEND LIBDEFLATE_SOURCES third_party/libdeflate/lib/arm/cpu_features.c)
+if(NOT EMSCRIPTEN)
+    list(APPEND LIBDEFLATE_SOURCES
+        third_party/libdeflate/lib/x86/cpu_features.c
+        third_party/libdeflate/lib/arm/cpu_features.c)
 endif()
 
 add_library(mccleaner_c_deps STATIC
